@@ -21,17 +21,32 @@ def validate_artifacts(data_dir: Path):
     """Reject stale/reordered artifacts rather than silently rebuilding at startup."""
     import numpy as np
     passages_path = data_dir / "passages.json"
-    passages = json.loads(passages_path.read_text(encoding="utf-8"))
+    passage_bytes = passages_path.read_bytes()
+    passages = json.loads(passage_bytes.decode("utf-8"))
     metadata = json.loads((data_dir / "index_metadata.json").read_text(encoding="utf-8"))
     ids = [p["passage_id"] for p in passages if not p.get("is_bibliography", False)]
     embeddings = np.load(data_dir / "embeddings.npy", mmap_mode="r", allow_pickle=False)
-    if (metadata.get("passages_hash") != hashlib.sha256(passages_path.read_bytes()).hexdigest()
-            or metadata.get("passage_ids") != ids
-            or metadata.get("total_indexed_passages") != len(ids)
-            or metadata.get("embedding_model") != "sentence-transformers/all-MiniLM-L6-v2"
-            or embeddings.shape != (len(ids), 384)
-            or not np.isfinite(embeddings).all()):
-        raise RuntimeError("Guideline artifacts do not match. Run ingestion and retrieval locally before deploying.")
+    # Git may convert CRLF to LF between Windows ingestion and a Linux build.
+    # Accept only that byte transformation; actual content changes still fail.
+    lf_bytes = passage_bytes.replace(b"\r\n", b"\n")
+    compatible_hashes = {hashlib.sha256(raw).hexdigest() for raw in
+                         (passage_bytes, lf_bytes, lf_bytes.replace(b"\n", b"\r\n"))}
+    errors = []
+    if metadata.get("passages_hash") not in compatible_hashes:
+        errors.append("passages_hash (passage content changed)")
+    if not ids or metadata.get("passage_ids") != ids:
+        errors.append("passage_ids (missing or reordered passages)")
+    if metadata.get("total_indexed_passages") != len(ids):
+        errors.append("total_indexed_passages")
+    if metadata.get("embedding_model") != "sentence-transformers/all-MiniLM-L6-v2":
+        errors.append("embedding_model")
+    if embeddings.shape != (len(ids), 384):
+        errors.append("embedding dimensions/count")
+    if not np.isfinite(embeddings).all():
+        errors.append("nonfinite embeddings")
+    if errors:
+        raise RuntimeError("Guideline artifacts do not match: " + ", ".join(errors)
+                           + ". Run ingestion and retrieval locally before deploying.")
 
 
 @asynccontextmanager
