@@ -1,0 +1,10 @@
+# Match the Python environment used to verify this deployment package.
+fastapi==0.143.3
+uvicorn==0.54.0
+pydantic==2.14.1
+sentence-transformers==6.1.0
+torch==2.14.1
+transformers==5.20.1
+rank-bm25==0.2.2
+numpy==2.5.3
+scikit-learn==1.9.1
