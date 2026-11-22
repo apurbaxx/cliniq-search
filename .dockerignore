@@ -9,3 +9,4 @@
 !data/passages.json
 !data/embeddings.npy
 !data/index_metadata.json
+!data/citation-formatting.json
