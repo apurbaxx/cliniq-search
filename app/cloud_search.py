@@ -10,10 +10,12 @@ from threading import Lock
 from fastapi import FastAPI, Header, HTTPException
 
 from app.schemas import SearchRequest, SearchResponse
+from app.short_answer import format_short_answer_excerpt
 
 engine = None
 model_manager = None
 index = None
+citation_formatting = {}
 inference_lock = Lock()
 
 
@@ -51,7 +53,7 @@ def validate_artifacts(data_dir: Path):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global engine, model_manager, index
+    global engine, model_manager, index, citation_formatting
     if not os.environ.get("KNOWLEDGE_SERVICE_API_KEY"):
         raise RuntimeError("KNOWLEDGE_SERVICE_API_KEY must be configured")
     import torch
@@ -66,9 +68,13 @@ async def lifespan(app: FastAPI):
     index.load_index()
     if not index.is_ready:
         raise RuntimeError("Guideline index is not ready")
+    citation_formatting = json.loads(
+        (Path(DATA_DIR) / "citation-formatting.json").read_text(encoding="utf-8")
+    )
     engine = HybridSearchEngine(index, model_manager)
     yield
     engine = index = model_manager = None
+    citation_formatting = {}
 
 
 app = FastAPI(title="ClinIQ full guideline search", lifespan=lifespan)
@@ -97,7 +103,15 @@ def search(body: SearchRequest, x_api_key: str = Header(default="")):
     if not inference_lock.acquire(blocking=False):
         raise HTTPException(503, "Search is busy")
     try:
-        return engine.search(query=body.query, limit=body.limit, threshold=body.score_threshold,
-                             include_debug=body.include_debug, mode="hybrid_rerank")
+        response = engine.search(query=body.query, limit=body.limit, threshold=body.score_threshold,
+                                 include_debug=body.include_debug, mode="hybrid_rerank")
     finally:
         inference_lock.release()
+    for passage in response.results:
+        entry = citation_formatting.get(passage.passage_id)
+        if entry and entry["sha256"] == hashlib.sha256(passage.text.encode("utf-8")).hexdigest():
+            passage.citation_superscripts = [tuple(span) for span in entry["ranges"]]
+        passage.short_answer_text = format_short_answer_excerpt(
+            passage.text, passage.doc_id, passage.citation_superscripts or [],
+        )
+    return response

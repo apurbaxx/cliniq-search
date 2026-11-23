@@ -5,7 +5,9 @@
 !app/retrieval.py
 !app/schemas.py
 !app/cloud_search.py
+!app/short_answer.py
 !data/
 !data/passages.json
 !data/embeddings.npy
 !data/index_metadata.json
+!data/citation-formatting.json
