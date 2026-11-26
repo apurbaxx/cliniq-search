@@ -56,6 +56,11 @@ class PassageResult(BaseModel):
     citation_superscripts: Optional[list[tuple[int, int]]] = Field(
         default=None, exclude_if=lambda ranges: ranges is None
     )
+    short_answer_text: Optional[str] = Field(
+        default=None,
+        exclude_if=lambda text: text is None,
+        description="Cleaned evidence excerpt for Short Answer. Blank lines mark paragraph breaks.",
+    )
 
 
 class SearchResponse(BaseModel):

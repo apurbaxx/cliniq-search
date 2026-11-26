@@ -10,6 +10,7 @@ from threading import Lock
 from fastapi import FastAPI, Header, HTTPException
 
 from app.schemas import SearchRequest, SearchResponse
+from app.short_answer import format_short_answer_excerpt
 
 engine = None
 model_manager = None
@@ -110,4 +111,7 @@ def search(body: SearchRequest, x_api_key: str = Header(default="")):
         entry = citation_formatting.get(passage.passage_id)
         if entry and entry["sha256"] == hashlib.sha256(passage.text.encode("utf-8")).hexdigest():
             passage.citation_superscripts = [tuple(span) for span in entry["ranges"]]
+        passage.short_answer_text = format_short_answer_excerpt(
+            passage.text, passage.doc_id, passage.citation_superscripts or [],
+        )
     return response

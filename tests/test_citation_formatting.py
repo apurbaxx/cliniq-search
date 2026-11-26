@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import cloud_search
 from app.schemas import PassageResult, SearchResponse
+from app.short_answer import format_short_answer_excerpt
 
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
@@ -74,4 +75,59 @@ class CitationFormattingTests(unittest.TestCase):
         self.assertEqual(ranges, self.formatting[passage_id]["ranges"])
         utf16 = matched["text"].encode("utf-16-le")
         self.assertIn("21,22", [utf16[2 * start:2 * end].decode("utf-16-le") for start, end in ranges])
+        self.assertIn(".21,22", unmatched.pop("short_answer_text"))
+        self.assertNotIn(".21,22", matched.pop("short_answer_text"))
+        self.assertIn(".21,22", changed.pop("short_answer_text"))
         self.assertEqual([unmatched, matched, changed], original)
+
+    def test_clean_tir_extract_from_both_overlapping_passages(self):
+        expected = (
+            "Time in Range (TIR) is the percentage of time the glucose level is within "
+            "the preferred glycemic range. Reduced TIR can be a predictor of microvascular "
+            "complications. Time-above-range (TAR) and time-below-range (TBR) can help "
+            "in assessing treatment efficacy. A higher level of TIR is associated "
+            "with a lower level of HbA1c."
+        )
+        for suffix in ("013", "014"):
+            passage_id = f"rssdi-2024-glucose-monitoring-p1-{suffix}"
+            passage = self.passages[passage_id]
+            result = format_short_answer_excerpt(
+                passage["text"], passage["doc_id"], self.formatting[passage_id]["ranges"],
+            )
+            self.assertIn(expected, result)
+            self.assertIn("more than 70% of the time per day (>16 hours)", result)
+            self.assertIn("63-140 mg/dL", result)
+            self.assertIn("complications. The target range", result)
+
+    def test_drops_mapped_word_suffix_in_ada_extract(self):
+        passage_id = "ada-2026-cardiovascular-disease-p16-187"
+        passage = self.passages[passage_id]
+        result = format_short_answer_excerpt(
+            passage["text"], passage["doc_id"], self.formatting[passage_id]["ranges"],
+        )
+        self.assertIn("statin SGLT2i", result)
+        self.assertIn("high ASCVD risk? Nutrition", result)
+
+    def test_joins_wrapped_prose_and_preserves_paragraphs_and_clinical_values(self):
+        text = (
+            "In 2026, HbA1c was 6.5%.⁸The range was\r\n"
+            "70–180 mg/dL.  \r\n\r\n"
+            "The dose was 0.5 mg².\r\n"
+            "eGFR was measured in mL/min/1.73 m²."
+        )
+        self.assertEqual(
+            format_short_answer_excerpt(text, None, []),
+            "In 2026, HbA1c was 6.5%. The range was 70–180 mg/dL.\n\n"
+            "The dose was 0.5 mg. eGFR was measured in mL/min/1.73 m².",
+        )
+
+    def test_handles_standalone_reference_and_long_prose(self):
+        first_sentence = "Patient example 😀.\n22\nFollow-up is every 3 months."
+        start = len("Patient example 😀.\n".encode("utf-16-le")) // 2
+        long_paragraph = "Clinical indicators were reviewed. " * 150
+        self.assertEqual(
+            format_short_answer_excerpt(
+                f"{first_sentence}\n\n{long_paragraph}", None, [(start, start + 2)],
+            ),
+            "Patient example 😀. Follow-up is every 3 months.\n\n" + long_paragraph.rstrip(),
+        )
